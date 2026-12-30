@@ -1,0 +1,100 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  ShopEase Assistant - step 2: GitHub Actions OIDC provider and the deploy role.
+  No long-lived AWS keys: GitHub gets 1-hour credentials, only for jobs of ONE
+  repository that run in the "production" environment, and the role can only
+  send a shell command to ONE instance through Systems Manager.
+
+Parameters:
+  GitHubRepository:
+    Type: String
+    Description: Your fork as owner/name, exactly as GitHub shows it (case-sensitive), e.g. octocat/Day1-chatbot
+    AllowedPattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+  EnvironmentName:
+    Type: String
+    Default: production
+  OidcSubjectOverride:
+    Type: String
+    Default: ""
+    Description: >-
+      Leave empty to use repo:<owner/name>:environment:<EnvironmentName>. If your fork shows a
+      customised subject format (Settings > Actions > OIDC), paste the exact subject here.
+  InstanceId:
+    Type: AWS::EC2::Instance::Id
+    Description: Output InstanceId of the shopease network-server stack
+  CreateOidcProvider:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: An account can have only one provider for token.actions.githubusercontent.com. Set false if it exists.
+
+Conditions:
+  CreateProvider: !Equals [!Ref CreateOidcProvider, "true"]
+  UseDefaultSubject: !Equals [!Ref OidcSubjectOverride, ""]
+
+Resources:
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+      # AWS validates GitHub's certificate through its trusted CA library; these
+      # thumbprints are kept for compatibility only.
+      ThumbprintList:
+        - 6938fd4d98bab03faadb97b34396831e3780aea1
+        - 1c58a3a8518e8759bf075b76b750d4f2df264fcd
+
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: shopease-github-deploy
+      Description: Assumed by GitHub Actions (production environment of one repository) to deploy via SSM
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: GitHubOidcProductionEnvironmentOnly
+            Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateProvider
+                - !Ref GitHubOidcProvider
+                - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !If
+                  - UseDefaultSubject
+                  - !Sub repo:${GitHubRepository}:environment:${EnvironmentName}
+                  - !Ref OidcSubjectOverride
+      Policies:
+        - PolicyName: deploy-via-ssm-to-one-instance
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: RunShellScriptOnTheAppInstanceOnly
+                Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}::document/AWS-RunShellScript
+              # These read-only calls do not support resource-level permissions.
+              - Sid: ReadCommandResults
+                Effect: Allow
+                Action:
+                  - ssm:GetCommandInvocation
+                  - ssm:ListCommandInvocations
+                  - ssm:DescribeInstanceInformation
+                Resource: "*"
+
+Outputs:
+  DeployRoleArn:
+    Description: Put this in the GitHub repository variable AWS_DEPLOY_ROLE_ARN
+    Value: !GetAtt GitHubDeployRole.Arn
+  TrustedSubject:
+    Value: !If
+      - UseDefaultSubject
+      - !Sub repo:${GitHubRepository}:environment:${EnvironmentName}
+      - !Ref OidcSubjectOverride

@@ -1,0 +1,368 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  ShopEase Assistant - step 1: VPC (public + private subnet), internet gateway,
+  route tables, security group (port 8501 from one IP only), KMS key for the
+  Groq key, instance role (Session Manager + read only its own parameters),
+  one Ubuntu EC2 instance without a key pair, and CloudWatch status-check alarms.
+
+# CIDR plan (see docs/NETWORK.md)
+#   VPC             10.20.0.0/16   65,536 addresses
+#   Public subnet   10.20.1.0/24   EC2 instance, route 0.0.0.0/0 -> internet gateway
+#   Private subnet  10.20.2.0/24   empty on purpose, local route only (no internet)
+
+Parameters:
+  AllowedIp:
+    Type: String
+    Description: Your own public IP as a /32, e.g. 203.0.113.10/32 (curl https://checkip.amazonaws.com)
+    AllowedPattern: "^(\\d{1,3}\\.){3}\\d{1,3}/32$"
+    ConstraintDescription: Must be a single IPv4 address in /32 form.
+  GitHubRepository:
+    Type: String
+    Description: Your fork as owner/name, e.g. octocat/Day1-chatbot. Used to download the bootstrap script and to name the image.
+    AllowedPattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+  BootstrapRef:
+    Type: String
+    Default: main
+    Description: Git branch, tag or commit SHA of the fork to take deploy/bootstrap.sh from.
+  AlarmEmail:
+    Type: String
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    Description: Address that receives the instance status-check alarms (confirm the SNS e-mail).
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small, t3a.micro, t3a.small]
+  UbuntuAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: Latest Ubuntu 24.04 LTS AMI, looked up from Canonical's public SSM parameter.
+  ParameterPrefix:
+    Type: String
+    Default: /shopease/prod
+    AllowedPattern: "^/[A-Za-z0-9_./-]+[A-Za-z0-9_-]$"
+    Description: Parameter Store path for GROQ_API_KEY (SecureString) and GROQ_MODEL (String).
+  GroqModel:
+    Type: String
+    Default: openai/gpt-oss-20b
+  VpcCidr:
+    Type: String
+    Default: 10.20.0.0/16
+  PublicSubnetCidr:
+    Type: String
+    Default: 10.20.1.0/24
+  PrivateSubnetCidr:
+    Type: String
+    Default: 10.20.2.0/24
+
+Resources:
+  # ---------------------------------------------------------------- Network
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: shopease-vpc }]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: shopease-igw }]
+
+  VpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PublicSubnetCidr
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: shopease-public-a }]
+
+  PrivateSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PrivateSubnetCidr
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags: [{ Key: Name, Value: shopease-private-a }]
+
+  # A subnet is "public" because its route table sends 0.0.0.0/0 to an internet gateway.
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: shopease-public-rt }]
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  # Private route table: only the implicit "local" route. No internet route, no NAT.
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: shopease-private-rt }]
+
+  PrivateSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet
+      RouteTableId: !Ref PrivateRouteTable
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: shopease-app-sg
+      GroupDescription: ShopEase app - inbound 8501 from one IP only, no SSH
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8501
+          ToPort: 8501
+          CidrIp: !Ref AllowedIp
+          Description: Streamlit app, owner IP only (app has no login)
+      # Outbound limited to HTTP/HTTPS: apt mirrors, GHCR, Groq API, SSM/KMS endpoints.
+      # (Amazon DNS and NTP at 169.254.169.x are not filtered by security groups.)
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS out (Groq, GHCR, AWS APIs)
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: HTTP out (Ubuntu apt mirrors)
+      Tags: [{ Key: Name, Value: shopease-app-sg }]
+
+  # ---------------------------------------------------------------- Secret storage
+  # Customer-managed key for the Groq key. Its key policy lets account admins
+  # manage the key and ENCRYPT (put-parameter), but only the instance role may
+  # DECRYPT. So only this server's role can read the SecureString value.
+  GroqKeyKmsKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Description: Encrypts the ShopEase GROQ_API_KEY SecureString parameter
+      EnableKeyRotation: true
+      PendingWindowInDays: 7
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AccountAdminsManageAndEncryptButNotDecrypt
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            NotAction:
+              - kms:Decrypt
+            Resource: "*"
+          - Sid: OnlyInstanceRoleDecryptsThroughSsm
+            Effect: Allow
+            Principal:
+              AWS: !GetAtt InstanceRole.Arn
+            Action: kms:Decrypt
+            Resource: "*"
+            Condition:
+              StringEquals:
+                kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+
+  GroqKeyKmsAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/shopease-groq
+      TargetKeyId: !Ref GroqKeyKmsKey
+
+  # GROQ_MODEL is not secret: a plain String parameter created here.
+  # GROQ_API_KEY (SecureString) is created by you with the CLI - CloudFormation
+  # cannot create SecureString parameters, and the value must never be in a template.
+  GroqModelParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub ${ParameterPrefix}/GROQ_MODEL
+      Type: String
+      Value: !Ref GroqModel
+      Description: Groq model used by the ShopEase Assistant
+
+  # ---------------------------------------------------------------- Instance identity
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub shopease-ec2-role-${AWS::Region}
+      Description: ShopEase EC2 - Session Manager and read of its own parameters only
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: read-shopease-parameters
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadOwnParametersOnly
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParameterPrefix}/*
+              # key/* (not the key ARN) avoids a circular reference with the
+              # key policy; the key policy itself allows Decrypt to this role only.
+              - Sid: DecryptGroqKeyThroughSsm
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  # Launch template: IMDSv2 only, hop limit 1 (containers cannot reach the
+  # instance credentials), encrypted gp3 root volume, no key pair.
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: shopease-lt
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpTokens: required
+          HttpEndpoint: enabled
+          HttpPutResponseHopLimit: 1
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs:
+              VolumeSize: 16
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+
+  AppInstance:
+    Type: AWS::EC2::Instance
+    DependsOn: PublicDefaultRoute
+    Properties:
+      ImageId: !Ref UbuntuAmi
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref PublicSubnet
+      SecurityGroupIds: [!Ref AppSecurityGroup]
+      IamInstanceProfile: !Ref InstanceProfile
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      # No KeyName: there is no SSH key. Access is through Session Manager only.
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 5 \
+            "https://raw.githubusercontent.com/${GitHubRepository}/${BootstrapRef}/deploy/bootstrap.sh" \
+            -o /root/bootstrap.sh
+          PARAM_PREFIX="${ParameterPrefix}" GITHUB_REPOSITORY="${GitHubRepository}" \
+            bash /root/bootstrap.sh
+      Tags:
+        - { Key: Name, Value: shopease-app }
+        - { Key: App, Value: shopease-assistant }
+
+  # ---------------------------------------------------------------- Alarms
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: shopease-alarms
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlarmEmail
+
+  # Failed INSTANCE status check (the OS is unhealthy: kernel panic, full disk,
+  # broken network config...). Notify and reboot the instance.
+  InstanceStatusCheckAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: shopease-instance-status-check-failed
+      AlarmDescription: EC2 instance status check failed for 2 consecutive minutes - reboot and notify
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_Instance
+      Dimensions: [{ Name: InstanceId, Value: !Ref AppInstance }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: missing
+      AlarmActions:
+        - !Ref AlarmTopic
+        - !Sub arn:${AWS::Partition}:automate:${AWS::Region}:ec2:reboot
+      OKActions:
+        - !Ref AlarmTopic
+
+  # Failed SYSTEM status check (AWS hardware/host problem). Recover the
+  # instance onto healthy hardware (keeps instance ID, private IP, volumes).
+  SystemStatusCheckAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: shopease-system-status-check-failed
+      AlarmDescription: EC2 system status check failed - recover instance and notify
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions: [{ Name: InstanceId, Value: !Ref AppInstance }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: missing
+      AlarmActions:
+        - !Ref AlarmTopic
+        - !Sub arn:${AWS::Partition}:automate:${AWS::Region}:ec2:recover
+
+Outputs:
+  VpcId:
+    Value: !Ref Vpc
+  PublicSubnetId:
+    Value: !Ref PublicSubnet
+  PrivateSubnetId:
+    Value: !Ref PrivateSubnet
+  SecurityGroupId:
+    Value: !Ref AppSecurityGroup
+  InstanceId:
+    Description: Put this in the GitHub repository variable EC2_INSTANCE_ID
+    Value: !Ref AppInstance
+  PublicIp:
+    Description: Changes after a stop/start (not after a reboot)
+    Value: !GetAtt AppInstance.PublicIp
+  AppUrl:
+    Value: !Sub http://${AppInstance.PublicIp}:8501
+  InstanceRoleArn:
+    Value: !GetAtt InstanceRole.Arn
+  KmsKeyAlias:
+    Description: Use with put-parameter --key-id
+    Value: !Ref GroqKeyKmsAlias
+  GroqApiKeyParameterName:
+    Description: Create this SecureString yourself (see README)
+    Value: !Sub ${ParameterPrefix}/GROQ_API_KEY
