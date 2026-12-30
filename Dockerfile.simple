@@ -1,0 +1,25 @@
+# Dockerfile.simple — the "before" version (Phase 2, step 1).
+#
+# Kept on purpose so the before/after table can be reproduced:
+#   docker build -f Dockerfile.simple -t shopease-assistant:simple .
+#
+# Weaknesses fixed in ./Dockerfile:
+#   - full python:3.12 base image (~1 GB, many OS packages and CVEs)
+#   - runs as root
+#   - code is copied before dependencies are installed, so any code change
+#     invalidates the pip layer and reinstalls every package
+#   - no health check, unpinned base image and unpinned dependencies
+#
+# Only the three files the app needs are copied, so a local .env can never
+# end up inside this image either.
+FROM python:3.12
+
+WORKDIR /app
+
+COPY requirements.txt app.py llm_client.py ./
+
+RUN pip install -r requirements.txt
+
+EXPOSE 8501
+
+CMD ["streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.port=8501"]

@@ -1,0 +1,48 @@
+# Local run of the hardened container (Phase 2).
+#
+#   cp .env.example .env && chmod 600 .env      # then put your key in .env
+#   GIT_SHA=$(git rev-parse HEAD) docker compose up -d --build
+#   docker compose ps                            # STATUS shows (healthy)
+#
+# Compose reads .env only to fill in ${...} below at run time. The key is never
+# baked into the image (see .dockerignore and `docker history`).
+# The production server uses the same settings in deploy/deploy.sh.
+name: shopease
+
+services:
+  assistant:
+    image: shopease-assistant:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-local}
+    container_name: shopease
+    init: true
+    # Local only: published on the loopback interface, not on the LAN.
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY:?GROQ_API_KEY is not set - copy .env.example to .env}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
+    # Restart policy
+    restart: unless-stopped
+    # Memory and CPU limits (memswap = memory -> no swap on top)
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    pids_limit: 200
+    # Log rotation: at most 3 x 10 MB of logs
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # Read-only root filesystem; /tmp is the only writable path (RAM, 64 MB)
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
