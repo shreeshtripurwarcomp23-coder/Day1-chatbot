@@ -11,6 +11,8 @@
 #
 # It never reads or prints the Groq key; deploy.sh fetches it at deploy time.
 set -euo pipefail
+# SSM Run Command and cloud-init may start us without /snap/bin (aws-cli snap).
+export PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}:/snap/bin"
 
 LOG=/var/log/shopease-bootstrap.log
 exec > >(tee -a "$LOG") 2>&1
@@ -22,14 +24,20 @@ CONF_DIR=/etc/shopease
 CONF_FILE=$CONF_DIR/shopease.conf
 APP_DIR=/opt/shopease
 
-# Keep the values from an earlier run when the variables are not given again.
+# Values given now (environment) win; values from an earlier run fill the gaps.
+env_param_prefix=${PARAM_PREFIX:-}
+env_repository=${GITHUB_REPOSITORY:-}
+env_image_repo=${IMAGE_REPO:-}
+env_region=${AWS_REGION:-}
 if [[ -f $CONF_FILE ]]; then
   # shellcheck disable=SC1090
   source "$CONF_FILE"
 fi
-PARAM_PREFIX=${PARAM_PREFIX:-/shopease/prod}
-GITHUB_REPOSITORY=${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY=owner/name}
-IMAGE_REPO=${IMAGE_REPO:-ghcr.io/${GITHUB_REPOSITORY,,}}   # GHCR names are lower case
+PARAM_PREFIX=${env_param_prefix:-${PARAM_PREFIX:-/shopease/prod}}
+GITHUB_REPOSITORY=${env_repository:-${GITHUB_REPOSITORY:-}}
+[[ -n $GITHUB_REPOSITORY ]] || { echo "set GITHUB_REPOSITORY=owner/name" >&2; exit 1; }
+IMAGE_REPO=${env_image_repo:-ghcr.io/${GITHUB_REPOSITORY,,}}   # GHCR names are lower case
+AWS_REGION=${env_region:-${AWS_REGION:-}}
 
 changed=0
 log() { echo "[bootstrap] $*"; }

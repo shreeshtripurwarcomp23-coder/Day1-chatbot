@@ -92,6 +92,7 @@ docs/                        setup, network, security policy, risk register, run
 
 ## Documentation
 
+- [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) — every requirement of the brief, where it is built, how it is proven
 - [docs/SETUP.md](docs/SETUP.md) — rebuild the whole system step by step
 - [docs/NETWORK.md](docs/NETWORK.md) — architecture, CIDR plan, routes, security group, IAM
 - [docs/SECURITY.md](docs/SECURITY.md) — scans, what blocks and what warns, pipeline supply chain

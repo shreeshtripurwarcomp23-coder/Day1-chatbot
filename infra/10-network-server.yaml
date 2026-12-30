@@ -283,7 +283,7 @@ Resources:
             "https://raw.githubusercontent.com/${GitHubRepository}/${BootstrapRef}/deploy/bootstrap.sh" \
             -o /root/bootstrap.sh
           PARAM_PREFIX="${ParameterPrefix}" GITHUB_REPOSITORY="${GitHubRepository}" \
-            bash /root/bootstrap.sh
+            BOOTSTRAP_REF="${BootstrapRef}" bash /root/bootstrap.sh
       Tags:
         - { Key: Name, Value: shopease-app }
         - { Key: App, Value: shopease-assistant }

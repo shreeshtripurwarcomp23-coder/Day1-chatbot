@@ -7,9 +7,10 @@
 #   deploy.sh --check-llm  call Groq with the running container's key and model
 #
 # Deploy steps:
-#   1. pull the new image (if this fails, nothing is touched)
+#   1. pull the new image and read GROQ_API_KEY / GROQ_MODEL from Parameter
+#      Store (if either fails, nothing is touched)
 #   2. stop the current container and keep it as "shopease-previous"
-#   3. read GROQ_API_KEY / GROQ_MODEL from Parameter Store, start the new container
+#   3. start the new container
 #   4. verify ON THE SERVER: Docker health = healthy, /_stcore/health = ok,
 #      the page loads, and the configured Groq model answers (VERIFY_LLM=true)
 #   5. success -> delete the old container, remember the image as "last good"
@@ -19,6 +20,8 @@
 # Secrets are never printed: no `set -x`, values only travel as environment
 # variables into `docker run -e NAME` (no value on the command line).
 set -euo pipefail
+# SSM Run Command and cloud-init may start us without /snap/bin (aws-cli snap).
+export PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}:/snap/bin"
 
 NAME=shopease
 PREV=shopease-previous
@@ -132,14 +135,13 @@ verify() { # $1 = container ; all checks run on the server itself
 
 record() { echo "$(date -u +%FT%TZ) $1 $2" >> "$STATE/history.log"; }
 
-prune_images() { # keep only the current and the last good image of this repo
-  local keep_cur keep_prev
-  keep_cur=$(cat "$STATE/current_image" 2>/dev/null || true)
-  keep_prev=$(cat "$STATE/previous_image" 2>/dev/null || true)
-  docker image ls --format '{{.Repository}}:{{.Tag}}' "${IMAGE_REPO:-none}" 2>/dev/null | while read -r img; do
-    [[ $img == "${keep_cur%@*}" || $img == "${keep_prev%@*}" ]] && continue
-    docker image rm "$img" >/dev/null 2>&1 || true
-  done
+prune_images() {
+  # Remove every ShopEase image that no container uses (the running one stays).
+  # Images are pulled by digest and have no local tag, so they are selected by
+  # the label set in the Dockerfile. Without this, each release would leave
+  # ~800 MB behind until the disk is full. A later --rollback pulls again.
+  docker image prune -af --filter "label=org.opencontainers.image.title=shopease-assistant" >/dev/null 2>&1 || true
+  log "disk: $(df -h / | awk 'NR==2{print $4" free of "$2}')"
 }
 
 restore_previous() {
@@ -168,8 +170,11 @@ deploy() { # $1 = image
   local image=$1 current=""
   log "deploying $image (commit $(revision_of "$image"))"
 
-  # 1. Pull first: a missing image or registry outage leaves the old version running.
+  # 1. Pull and read the configuration BEFORE touching the running container:
+  #    a registry outage or a Parameter Store/IAM error stops the deploy here,
+  #    with the old version still serving.
   docker pull -q "$image" >/dev/null
+  fetch_config
 
   # 2. Keep the running container as the rollback target.
   docker rm -f "$PREV" >/dev/null 2>&1 || true
@@ -182,7 +187,6 @@ deploy() { # $1 = image
   fi
 
   # 3. Start the new version.
-  fetch_config
   if run_container "$image" && verify "$NAME"; then
     docker rm -f "$PREV" >/dev/null 2>&1 || true
     if [[ -n $current && $current != "$image" ]]; then
