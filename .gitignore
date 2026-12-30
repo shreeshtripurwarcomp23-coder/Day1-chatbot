@@ -1,11 +1,22 @@
 # Secrets — never commit
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+app.env
 
 # Python
 __pycache__/
 *.pyc
 venv/
 .venv/
+
+# Evidence output from scripts/evidence/*.sh (review before sharing)
+/evidence/
+
+# Submission drafts and exported documents (kept outside Git)
+/submission/
 
 # Editors / OS
 .vscode/
