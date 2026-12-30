@@ -1,0 +1,17 @@
+# Gitleaks configuration: all built-in rules + a rule for Groq API keys.
+# Used by the secret-scan job (full Git history) and by the pre-commit hook.
+title = "ShopEase gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "groq-api-key"
+description = "Groq API key"
+regex = '''\b(gsk_[A-Za-z0-9]{52})\b'''
+secretGroup = 1
+keywords = ["gsk_"]
+
+[allowlist]
+description = "Placeholder values that are not secrets"
+regexes = ['''your_groq_api_key_here''']
