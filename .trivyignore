@@ -1,0 +1,7 @@
+# Accepted vulnerabilities. Every entry MUST have a row in docs/RISK_REGISTER.md
+# and an expiry date; after the date Trivy reports (and blocks) it again.
+#
+# Format:
+#   CVE-YYYY-NNNNN exp:YYYY-MM-DD   # RR-<n> short reason
+#
+# (no accepted findings yet)

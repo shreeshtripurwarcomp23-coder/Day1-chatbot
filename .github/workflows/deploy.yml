@@ -1,0 +1,92 @@
+# Deploy to production (Phase 4 steps 4-8).
+#
+# Called by release.yml after a merge, or started by hand (Actions > Deploy >
+# Run workflow) to redeploy / roll back to any image already in GHCR, e.g. for
+# a key rotation or a config change - no code change, no rebuild.
+#
+#   manual approval (environment "production")
+#   -> AWS login with OIDC (no stored AWS keys)
+#   -> Systems Manager runs deploy/deploy.sh on the instance (no SSH, no login)
+#   -> the script verifies the new container ON the server; if it fails it
+#      restores the old container and exits 1, which fails this run.
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Full image reference (ghcr.io/owner/repo:<sha>@sha256:...)
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Full 40-character commit SHA of an image that already exists in GHCR
+        type: string
+        required: true
+      skip_llm_check:
+        description: "Drill 1 only: skip the Groq model check (shows a healthy-but-broken release)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: deploy-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Manual approval + "main only" rule are configured on this environment.
+    # Using an environment also changes the OIDC subject to
+    # repo:<owner>/<repo>:environment:production, which the AWS role trusts.
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    # Never two deployments at the same time (the server also holds a lock).
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve image to deploy
+        id: image
+        env:
+          IMAGE_INPUT: ${{ inputs.image }}
+          SHA_INPUT: ${{ inputs.commit_sha }}
+        run: |
+          if [ -n "$IMAGE_INPUT" ]; then
+            image="$IMAGE_INPUT"
+          else
+            if ! grep -Eq '^[0-9a-f]{40}$' <<<"$SHA_INPUT"; then
+              echo "::error::commit_sha must be a full 40-character lower-case SHA"; exit 1
+            fi
+            image="ghcr.io/${GITHUB_REPOSITORY,,}:${SHA_INPUT}"
+          fi
+          if ! grep -Eq '^ghcr\.io/[a-z0-9._/-]+:[0-9a-f]{40}(@sha256:[0-9a-f]{64})?$' <<<"$image"; then
+            echo "::error::refusing to deploy '$image' (must be ghcr.io/...:<commit-sha>)"; exit 1
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "Deploying \`$image\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log in to AWS with OIDC (1-hour credentials)
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: gh-deploy-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Deploy through Systems Manager, verify, roll back on failure
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          VERIFY_LLM: ${{ inputs.skip_llm_check && 'false' || 'true' }}
+        run: bash .github/scripts/ssm-deploy.sh "$IMAGE"

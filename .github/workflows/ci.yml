@@ -1,0 +1,187 @@
+# PR checks (Phase 4 step 1, Phase 5). Runs on every pull request to main.
+# CHECKS ONLY: nothing is pushed, published or deployed from here.
+#
+# Branch protection requires all six jobs below to pass before merging.
+# Blocking rules are documented in docs/SECURITY.md.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+# No permissions unless a job asks for them.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  python-checks:
+    name: python-checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install locked dependencies (hash-checked)
+        run: pip install --require-hashes --no-deps -r requirements.lock
+      - name: Every requirement is pinned in requirements.lock
+        run: |
+          grep -Eo '^[A-Za-z0-9_.-]+' requirements.txt | while read -r pkg; do
+            grep -qi "^${pkg}==" requirements.lock || { echo "::error::$pkg missing from requirements.lock"; exit 1; }
+          done
+      - name: Byte-compile and import
+        run: |
+          python -m compileall -q app.py llm_client.py
+          python -c "import llm_client, streamlit; print('imports OK, default model:', llm_client.get_model_name())"
+      - name: App starts and answers /_stcore/health
+        env:
+          GROQ_API_KEY: ci-placeholder-not-a-key
+          GROQ_MODEL: openai/gpt-oss-20b
+        run: |
+          streamlit run app.py --server.headless=true --server.port=8501 &
+          for i in $(seq 1 30); do
+            if [ "$(curl -fsS http://127.0.0.1:8501/_stcore/health 2>/dev/null)" = "ok" ]; then
+              echo "health: ok after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Streamlit did not become healthy"; exit 1
+
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # the FULL history, not only the last commit
+          persist-credentials: false
+      - name: Install gitleaks (pinned + checksum)
+        run: bash .github/scripts/install-tool.sh gitleaks
+      - name: Scan every commit for secrets (BLOCKING)
+        run: gitleaks git --config .gitleaks.toml --redact --verbose --exit-code 1 .
+
+  sast:
+    name: sast
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install bandit
+        run: pip install bandit==1.9.4
+      - name: Full report (all severities, WARNING only)
+        run: bandit -r . -x ./.venv,./venv --exit-zero
+      - name: High severity findings (BLOCKING)
+        run: bandit -r . -x ./.venv,./venv --severity-level high --confidence-level medium
+
+  dependency-scan:
+    name: dependency-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Trivy (pinned + checksum)
+        run: bash .github/scripts/install-tool.sh trivy
+      # Trivy only recognises pip lock files named requirements.txt, so the
+      # exact pinned versions are copied under that name (a scan of
+      # "requirements.lock" itself would silently report "Not scanned").
+      - name: Prepare locked versions for scanning
+        run: |
+          mkdir -p "$RUNNER_TEMP/deps"
+          cp requirements.lock "$RUNNER_TEMP/deps/requirements.txt"
+      - name: All dependency vulnerabilities (WARNING only)
+        run: trivy fs --scanners vuln --exit-code 0 --format table "$RUNNER_TEMP/deps"
+      - name: HIGH/CRITICAL with a fix available (BLOCKING)
+        run: |
+          trivy fs --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile .trivyignore --exit-code 1 --format table "$RUNNER_TEMP/deps"
+      - name: Fail if nothing was scanned
+        run: |
+          trivy fs --scanners vuln --list-all-pkgs --format json --output "$RUNNER_TEMP/deps.json" "$RUNNER_TEMP/deps"
+          n=$(jq '[.Results[]? | select(.Type == "pip")] | length' "$RUNNER_TEMP/deps.json")
+          [ "$n" -ge 1 ] || { echo "::error::Trivy did not detect the Python dependencies"; exit 1; }
+          echo "Python dependencies scanned: $(jq '[.Results[]? | select(.Type=="pip") | .Packages // [] | length] | add' "$RUNNER_TEMP/deps.json") packages"
+      - name: pip-audit second opinion (WARNING only)
+        run: |
+          pip install pip-audit==2.10.1
+          pip-audit -r requirements.lock --require-hashes --disable-pip --progress-spinner off || \
+            echo "::warning::pip-audit reported findings - review them (non-blocking)"
+
+  dockerfile-lint:
+    name: dockerfile-lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install hadolint (pinned + checksum)
+        run: bash .github/scripts/install-tool.sh hadolint
+      - name: Lint the production Dockerfile (BLOCKING on warning and error)
+        run: hadolint --config .hadolint.yaml Dockerfile
+      - name: Lint the baseline Dockerfile.simple (report only, not shipped)
+        run: hadolint --config .hadolint.yaml --no-fail Dockerfile.simple
+
+  image-scan:
+    name: image-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: shopease-assistant:pr-${{ github.event.pull_request.head.sha }}
+          build-args: GIT_SHA=${{ github.event.pull_request.head.sha }}
+      - name: Install Trivy (pinned + checksum)
+        run: bash .github/scripts/install-tool.sh trivy
+      - name: Full image report (WARNING only)
+        run: |
+          trivy image --scanners vuln,secret --exit-code 0 --format table \
+            shopease-assistant:pr-${{ github.event.pull_request.head.sha }}
+      - name: Secrets, or HIGH/CRITICAL with a fix available (BLOCKING)
+        run: |
+          trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile .trivyignore --exit-code 1 --format table \
+            shopease-assistant:pr-${{ github.event.pull_request.head.sha }}
+      - name: No key in image history
+        run: |
+          if docker history --no-trunc shopease-assistant:pr-${{ github.event.pull_request.head.sha }} \
+               | grep -Ei 'gsk_|GROQ_API_KEY='; then
+            echo "::error::image history contains a key"; exit 1
+          fi
+          echo "docker history: no key found"

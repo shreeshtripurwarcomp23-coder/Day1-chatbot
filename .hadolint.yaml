@@ -1,0 +1,7 @@
+# Dockerfile lint policy (see docs/SECURITY.md):
+#   error, warning -> BLOCK the pull request
+#   info, style    -> reported only
+failure-threshold: warning
+# Allow-list of registries the Dockerfile may pull base images from.
+trustedRegistries:
+  - docker.io
