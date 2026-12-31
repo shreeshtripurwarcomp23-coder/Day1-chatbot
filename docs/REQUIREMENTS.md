@@ -20,7 +20,7 @@ where it is implemented, and how it is proven.
 
 | Rule | Implementation | Status |
 |---|---|---|
-| Nothing reaches main without a PR and passing checks | branch protection with 6 required checks, `enforce_admins` (SETUP §1.5); `ci.yml` | **Built** — **You**: apply protection, show rejected push (SETUP §1.5–1.6) |
+| Nothing reaches main without a PR and passing checks | branch protection with 6 required checks, `enforce_admins` (SETUP §1.5); `ci.yml` | **Built + verified** — protection applied 2026-12-31 (PR + 6 checks, admins included, no force-push/delete); direct push rejected with GH006 (`evidence/branch-protection-direct-push.txt`) |
 | One region, budget alert before anything else, stop/delete when idle | `infra/00-budget.yaml` (50 %/80 %/forecast 100 %), deployed first (SETUP §3.0); stop/cleanup commands (SETUP "Stop costs") | **Built** — **You**: create budget first, screenshot |
 
 ## Client asks
@@ -40,10 +40,10 @@ where it is implemented, and how it is proven.
 | 2 | `.env` only you can read; prove Git ignores it | `chmod 600`, `git check-ignore -v .env` (SETUP §1.3, `scripts/evidence/phase1.sh`) | **You** |
 | 3 | PID, port, memory, user | `scripts/evidence/phase1.sh` (`pgrep`, `ps`, `ss -ltnp`, `/proc/<pid>/status`) | **You** |
 | 4 | `/_stcore/health` from a terminal | `curl -i` in phase1.sh | **You** |
-| 5 | Protect main: PRs only | SETUP §1.5 (UI + `gh api` JSON) | **You** |
+| 5 | Protect main: PRs only | SETUP §1.5 (UI + `gh api` JSON) | **Built + verified** (6 PRs merged through checks) |
 | 6 | Short branches, clear commits | local history: `chore/repo-hygiene`, `feat/container`, `feat/aws-infra`, `ci/pipeline`, `docs/runbook`, `fix/audit-findings` (conventional commit messages) | Built |
 | ✓ | Chat answers a question | needs your Groq key | **You** |
-| ✓ | Direct push to main rejected | SETUP §1.6 | **You** |
+| ✓ | Direct push to main rejected | SETUP §1.6 | **Verified** — GH006 output saved; **You**: screenshot for the report |
 | ✓ | Full history has no key | gitleaks on all commits | **Built + verified** (0 leaks) + CI job `secret-scan` |
 
 ## Phase 2 — Container (15)
@@ -116,7 +116,7 @@ where it is implemented, and how it is proven.
 |---|---|---|
 | PPT `FDE_<YourName>_Summary.pptx`, 7 slides | `submission/` (draft, git-ignored) | Draft — **You**: add screenshots, recovery times |
 | PDF `FDE_<YourName>_Report.pdf`, 7 sections, step format | `submission/` (draft) | Draft — **You**: add evidence, export PDF |
-| README explains deploy and roll back | `README.md` | Built |
+| README explains deploy and roll back, with the fork link | `README.md` | Built |
 | No keys, tokens or private account details | gitleaks clean; no account IDs/emails in files | Verified (re-check screenshots) |
 | After review: delete AWS resources, parameter, Groq key; send proof | SETUP "Stop costs / clean up" | **You** |
 
