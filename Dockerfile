@@ -63,7 +63,7 @@ EXPOSE 8501
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD ["python", "-c", "import sys, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4); sys.exit(0 if r.status == 200 else 1)"]
 
-CMD ["streamlit", "run", "app.py"]
+CMD ["streamlit", "run", "ap.py"]
 
 # Commit metadata LAST: GIT_SHA changes on every commit, and anything after an
 # ARG that changes is rebuilt. Here it only touches metadata, no file layers.
