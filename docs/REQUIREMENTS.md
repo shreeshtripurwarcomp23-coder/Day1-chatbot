@@ -81,7 +81,7 @@ where it is implemented, and how it is proven.
 | 2 | Merge: build, scan, push to GHCR | `release.yml` `build-scan-push` | Built |
 | 3 | Tag with commit SHA, never `latest` | `tags: …:${{ github.sha }}`, deploy refuses non-SHA refs | Built |
 | 4 | Production environment with manual approval | `environment: production` in `deploy.yml`; SETUP §4.2 | Built — **You**: create environment + reviewer |
-| 5 | OIDC; role limited to repo and this deployment | trust `sub = repo:<owner>/<repo>:environment:production`; policy: SendCommand to one instance + AWS-RunShellScript | Built |
+| 5 | OIDC; role limited to repo and this deployment | trust `sub` = this repository's `production` environment (immutable subject with owner/repo IDs, via `OidcSubjectOverride`); policy: SendCommand to one instance + AWS-RunShellScript | Built |
 | 6 | Deploy through Systems Manager | `.github/scripts/ssm-deploy.sh` (`ssm send-command`) | Built |
 | 7 | Verify; on failure restore old version and fail the run | `deploy.sh verify` / `restore_previous`, exit 1 → SSM Failed → job fails | **Built + verified** (7 scenarios) |
 | 8 | Never two deployments at once | job `concurrency: production-deploy` + `flock` on the server | Built (+ flock verified in runs) |

@@ -79,7 +79,7 @@ No inbound 22. No key pair. `sshd` disabled by the bootstrap script.
 |---|---|---|
 | EC2 instance role `shopease-ec2-role-<region>` | Session Manager (`AmazonSSMManagedInstanceCore`), `ssm:GetParameter(s)` on `/shopease/prod/*`, `kms:Decrypt` via SSM | anything else |
 | GitHub deploy role `shopease-github-deploy` | `ssm:SendCommand` with `AWS-RunShellScript` to **this instance only**, read command results | read parameters, touch EC2/IAM, run elsewhere |
-| Trust of the deploy role | `sts:AssumeRoleWithWebIdentity` only when `aud = sts.amazonaws.com` and `sub = repo:<owner>/<repo>:environment:production` | other repositories, other branches/environments, pull requests |
+| Trust of the deploy role | `sts:AssumeRoleWithWebIdentity` only when `aud = sts.amazonaws.com` and `sub = repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:production` (immutable subject of this fork) | other repositories, other branches/environments, pull requests |
 | KMS key `alias/shopease-groq` | admins: manage + encrypt; instance role: decrypt via SSM | admins cannot decrypt the Groq key |
 
 ## Public IP after stop/start
