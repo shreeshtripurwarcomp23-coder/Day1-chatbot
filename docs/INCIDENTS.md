@@ -58,11 +58,11 @@ the fix step) comes back, and the run is red. Finally set the parameter back to
 
 | Field | Your notes |
 |---|---|
-| Symptom | |
-| Detected by | |
-| Commands / logs in order | |
-| Root cause | |
-| Fix and recovery time | |
+| Symptom | 13:34 IST: the page loads and health says `ok`, but every chat answer is "Sorry, something went wrong" |
+| Detected by | a person asking a question; `docker ps` = healthy and `/_stcore/health` = ok, so only `deploy.sh --check-llm` showed it (`model ... is not available with this key`) |
+| Commands / logs in order | `sudo docker ps` → healthy · `curl -s localhost:8501/_stcore/health` → ok · `sudo /opt/shopease/bin/deploy.sh --check-llm` → FAILED · Parameter Store `/shopease/prod/GROQ_MODEL` showed `openai/model-that-does-not-exist` |
+| Root cause | a wrong value for `GROQ_MODEL` in Parameter Store (set 13:30 IST); deployed with the LLM check skipped (run 52927837958), so nothing blocked it |
+| Fix and recovery time | model set back to `openai/gpt-oss-20b`, Deploy same SHA (run 52928823263, LLM check OK); live again 13:40:52 IST → **about 11 min**. Proof the check blocks it: bad model + normal Deploy (run 52929480053) → red, `ROLLBACK complete` in 11 s |
 | Prevention | deep check on every deploy (done); periodic check → CloudWatch alarm (RR-9); validate the parameter value against `models.list()` before saving it |
 
 ---
@@ -100,11 +100,11 @@ commit), `history.log` line `FAILED_ROLLED_BACK`.
 
 | Field | Your notes |
 |---|---|
-| Symptom | |
-| Detected by | |
-| Commands / logs in order | |
-| Root cause | |
-| Fix and recovery time | |
+| Symptom | none for users: the release run turned red; the site kept answering |
+| Detected by | `deploy.sh` on the server: the new container never became healthy (`File does not exist: ap.py`). All 6 PR checks had passed (PR #10) |
+| Commands / logs in order | Release run 52966608654 → deploy job log: `unhealthy after 20s` → `FAILED: new version did not pass verification` → `ROLLBACK: restarting the previous container` → `ROLLBACK complete: running …:952ab8f` |
+| Root cause | a one-letter typo in the Dockerfile `CMD` (`ap.py`); CI builds and scans the image but never starts it |
+| Fix and recovery time | automatic rollback **10 s** after detection (18:26:46 → 18:26:56 IST), no human action. Fix forward: `git revert` in PR #11 → Release run 52969540839 green, `4f67900` live 18:37:21 IST |
 | Prevention | add a "container starts and becomes healthy" job to PR checks (`docker run` + wait for `healthy`) so this is blocked before merge |
 
 ---
@@ -127,11 +127,11 @@ create a new key → `put-parameter --overwrite` → **Deploy** the *same* commi
 
 | Field | Your notes |
 |---|---|
-| Symptom | |
-| Detected by | |
-| Commands / logs in order | |
-| Root cause | |
-| Fix and recovery time | |
+| Symptom | none visible: a leak is assumed (18:42 IST); the risk is someone else using the key |
+| Detected by | report of a leak (drill); in real life gitleaks on a PR, GitHub push protection, or Groq usage that is not ours |
+| Commands / logs in order | Groq console: create `shopease-prod-2` → AWS console: edit SecureString `/shopease/prod/GROQ_API_KEY` (KMS `alias/shopease-groq`) → **Version 2** → Deploy run 52972968662 with the same SHA `4f67900` (no Release, no rebuild): `LLM check OK` → chat works → Groq console: delete the old key → chat still works |
+| Root cause | (drill) a key that has been seen by someone else |
+| Fix and recovery time | old key dead 18:53 IST (**11 min**), new key live in the app 18:59:06 IST (**17 min**). The old key was deleted before the redeploy, so chat failed for ~6 min: the no-downtime order is Deploy → check chat → delete old key; deleting first is right only if the key is being abused |
 | Prevention | key only in Parameter Store (KMS, instance role only); gitleaks on every PR; GitHub push protection; Groq spend limits; rotate every 90 days |
 
 ---
@@ -169,12 +169,14 @@ reboot — the reason this project uses `always` on the server.)
 **CloudWatch alarm for a failed instance status check:** `shopease-instance-status-check-failed`
 (`StatusCheckFailed_Instance ≥ 1` for 2 × 1 minute → SNS e-mail + automatic
 **reboot**), plus `shopease-system-status-check-failed` (→ e-mail + **recover**).
-Test the notification path without breaking anything:
+Test the notification path. **Simplest, and what was used** (works in the console, no CLI, no side effects): SNS → Topics → `shopease-alarms` → check the e-mail subscription is *Confirmed* → **Publish message** → the e-mail arrives.
+
+With the CLI, forcing the alarm also tests the alarm itself — but note that `set-alarm-state` runs the alarm's actions, so this one **also reboots the instance** (about 1–2 minutes down):
 
 ```bash
 aws cloudwatch set-alarm-state --alarm-name shopease-instance-status-check-failed \
   --state-value ALARM --state-reason "Drill 4 test"
-# -> e-mail arrives; the alarm returns to OK at the next evaluation
+# -> e-mail arrives, the instance reboots; the alarm returns to OK at the next evaluation
 aws cloudwatch describe-alarm-history --alarm-name shopease-instance-status-check-failed \
   --history-item-type StateUpdate --max-items 5
 ```
@@ -183,9 +185,9 @@ aws cloudwatch describe-alarm-history --alarm-name shopease-instance-status-chec
 
 | Field | Your notes |
 |---|---|
-| Symptom | |
-| Detected by | |
-| Commands / logs in order | |
-| Root cause | |
-| Fix and recovery time | |
+| Symptom | A: site does not load after `docker stop`; B: site down for 97 s during the reboot |
+| Detected by | browser and an outside health check every 5 s (DOWN 19:24:12, ok 19:25:49 IST). **No CloudWatch alarm fired** — the status checks watch the instance, not the app |
+| Commands / logs in order | `sudo docker stop shopease` → `docker ps -a` = Exited, stays down → `sudo reboot` → new Session Manager session: `uptime` (up 1 min), `docker ps` (Up, healthy), `deploy.sh --status` (same commit `4f67900`), health `ok`. Alarm path: SNS `shopease-alarms` → Publish message → e-mail arrived 19:31 IST |
+| Root cause | A: a manual stop (a restart policy never overrides it); B: a planned reboot |
+| Fix and recovery time | A: needs a person (`docker start shopease` or a Deploy). B: automatic, **97 s**, same container, same public IP (Docker enabled at boot + `restart=always`) |
 | Prevention | app-level alarm (gap: a stopped container triggers nothing) — e.g. the periodic `--check-llm` / health check publishing a CloudWatch metric (RR-9); Elastic IP if the address must survive stop/start |
