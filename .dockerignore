@@ -1,0 +1,9 @@
+# Allow-list: ignore everything, then add back only what the image needs.
+# This guarantees that .env, .git, venv/, docs and pipeline files can never
+# be sent to the Docker build context (so they can never end up in an image).
+*
+!app.py
+!llm_client.py
+!requirements.lock
+# Needed only by Dockerfile.simple (the "before" baseline)
+!requirements.txt
