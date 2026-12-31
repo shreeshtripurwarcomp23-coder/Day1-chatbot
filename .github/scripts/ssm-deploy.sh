@@ -10,6 +10,10 @@
 set -euo pipefail
 
 IMAGE=${1:?image}
+# Defence in depth: the value ends up in a shell command on the server.
+if ! grep -Eq '^ghcr\.io/[a-z0-9._/-]+:[0-9a-f]{40}(@sha256:[0-9a-f]{64})?$' <<<"$IMAGE"; then
+  echo "::error::refusing to deploy '$IMAGE'"; exit 1
+fi
 : "${INSTANCE_ID:?INSTANCE_ID (repository variable EC2_INSTANCE_ID) is not set}"
 : "${AWS_REGION:?AWS_REGION (repository variable) is not set}"
 
