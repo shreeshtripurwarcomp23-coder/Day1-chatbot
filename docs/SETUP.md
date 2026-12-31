@@ -241,8 +241,20 @@ mobile data. Evidence: `scripts/evidence/phase3-server.sh` (run in the session).
 
 ### 4.1 OIDC provider + deploy role
 
-Check your fork's OIDC subject format: Settings → Actions → OIDC (default:
-`repo:<owner>/<repo>:environment:production` for jobs that use an environment).
+Check your fork's OIDC subject format first:
+
+```bash
+gh api repos/<you>/Day1-chatbot/actions/oidc/customization/sub
+```
+
+- `"use_immutable_subject": false` → the subject is
+  `repo:<owner>/<repo>:environment:production`: leave `OidcSubjectOverride` empty.
+- `"use_immutable_subject": true` (newer repositories) → the subject adds the
+  numeric owner and repository IDs, e.g.
+  `repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:production`. Take the
+  `sub_claim_prefix` from the output, append `:environment:production`, and pass it
+  as `OidcSubjectOverride`. (This fork needed it: a wrong subject fails the deploy
+  with *Not authorized to perform sts:AssumeRoleWithWebIdentity*.)
 
 ```bash
 INSTANCE_ID=$(aws cloudformation describe-stacks --stack-name shopease-prod \

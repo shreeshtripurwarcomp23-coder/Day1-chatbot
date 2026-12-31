@@ -17,8 +17,9 @@ Parameters:
     Type: String
     Default: ""
     Description: >-
-      Leave empty to use repo:<owner/name>:environment:<EnvironmentName>. If your fork shows a
-      customised subject format (Settings > Actions > OIDC), paste the exact subject here.
+      Leave empty to use repo:<owner/name>:environment:<EnvironmentName>. If the repository
+      uses GitHub's immutable subject (gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+      shows use_immutable_subject: true), paste its sub_claim_prefix + ":environment:production".
   InstanceId:
     Type: AWS::EC2::Instance::Id
     Description: Output InstanceId of the shopease network-server stack

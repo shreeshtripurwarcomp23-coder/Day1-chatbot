@@ -54,6 +54,10 @@ runners.
 `repo:<owner>/<repo>:environment:production` instead of
 `repo:<owner>/<repo>:ref:refs/heads/main`. The role trusts exactly that subject,
 so the `main`-only rule is enforced by the environment's deployment-branch policy.
+Newer repositories use GitHub's *immutable* subject, which also carries the
+numeric IDs (`repo:<owner>@<owner-id>/<repo>@<repo-id>:environment:production`):
+a deleted-and-recreated repository with the same name gets a new ID and cannot
+assume the role. This fork uses that form (stack parameter `OidcSubjectOverride`).
 
 ## Phase 5
 

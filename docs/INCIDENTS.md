@@ -37,11 +37,13 @@ instead of crashing. So the container is alive (liveness) but cannot do its job
 
 ```bash
 sudo /opt/shopease/bin/deploy.sh --check-llm
-# LLM check FAILED for model 'openai/model-that-does-not-exist': NotFoundError
+# LLM check FAILED: model 'openai/model-that-does-not-exist' is not available with this key
 ```
 
-`--check-llm` runs `Groq().models.retrieve($GROQ_MODEL)` inside the running
-container with its real key and model (no tokens used).
+`--check-llm` lists the models Groq offers for the running container's real key
+(`Groq().models.list()`) and checks that `$GROQ_MODEL` is among them (no tokens used).
+`models.retrieve()` is not used: it puts the slash of `openai/...` unencoded into the
+URL path and gets a 404 even for a valid model - found on the first live deploy.
 
 **Fix:** set the parameter back to `openai/gpt-oss-20b` and redeploy (normal
 deploy, no tick) → green, chat answers again.

@@ -114,14 +114,20 @@ wait_healthy() { # $1 = container ; waits for Docker's HEALTHCHECK
 }
 
 check_llm() { # $1 = container ; asks Groq whether the configured model exists
+  # models.list() and not models.retrieve(model): model IDs such as
+  # "openai/gpt-oss-20b" contain a slash, which retrieve() puts unencoded into
+  # the URL path (/models/openai/gpt-oss-20b) and Groq answers 404.
   docker exec "$1" python -c '
 import os, sys
 from groq import Groq
 model = os.environ.get("GROQ_MODEL", "")
 try:
-    Groq().models.retrieve(model)
+    available = {m.id for m in Groq().models.list().data}
 except Exception as e:
-    print(f"LLM check FAILED for model {model!r}: {type(e).__name__}", file=sys.stderr)
+    print(f"LLM check FAILED (key or API): {type(e).__name__}", file=sys.stderr)
+    sys.exit(1)
+if model not in available:
+    print(f"LLM check FAILED: model {model!r} is not available with this key", file=sys.stderr)
     sys.exit(1)
 print(f"LLM check OK: model {model!r} is available with this key")
 '
