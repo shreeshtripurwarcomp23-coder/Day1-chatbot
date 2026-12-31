@@ -19,6 +19,9 @@ Staff (one IP) ──► :8501 ──► EC2 (public subnet, no SSH) ──► c
 | "If a release is bad, the old version should come back." | `deploy.sh` verifies on the server and restores the previous container automatically; manual rollback = redeploy any SHA |
 | "If you are on leave, someone else must be able to run this." | everything is code (CloudFormation, scripts, workflows) + [SETUP](docs/SETUP.md) and [RUNBOOK](docs/RUNBOOK.md) |
 
+**Fork:** <https://github.com/shreeshtripurwarcomp23-coder/Day1-chatbot>
+(upstream: <https://github.com/RajanChettri/Day1-chatbot>)
+
 ## Run it locally
 
 ```bash

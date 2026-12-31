@@ -43,6 +43,9 @@ Exceptions go through a pull request like any other change.
   Trivy v0.69.4 binary (advisory GHSA-69fq-xp46-6x23, CVE-2026-33634). Pipelines
   that used `@v0.x` tags or `version: latest` ran it. Our pinned version +
   checksum would fail instead of running a swapped file.
+  The Python scanners (bandit, pip-audit) follow the same rule: they are
+  installed with `--require-hashes` from `.github/ci-tools/requirements.txt`
+  (every package and dependency pinned with its SHA-256).
 - **Least privilege per job:** the workflow default is `permissions: {}`; each job
   asks only for what it needs:
 

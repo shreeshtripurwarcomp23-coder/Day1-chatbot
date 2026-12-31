@@ -1,0 +1,8 @@
+# Python scanners used by .github/workflows/ci.yml (sast, dependency-scan).
+# Installed with --require-hashes from requirements.txt in this folder, so a
+# replaced package on PyPI fails the install instead of running in CI.
+# Regenerate after changing a version here:
+#   uv pip compile requirements.in -o requirements.txt --generate-hashes \
+#     --python-version 3.12 --python-platform x86_64-manylinux_2_28
+bandit==1.9.4
+pip-audit==2.10.1

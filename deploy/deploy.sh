@@ -58,10 +58,16 @@ export AWS_REGION=${AWS_REGION:-$(imds_region)}
 
 fetch_config() {
   # Values stay in this process's environment only.
+  # Explicit checks (not only set -e): this also runs inside "restore_previous
+  # || true", where Bash ignores set -e, and an empty key must never start.
   GROQ_API_KEY=$(aws ssm get-parameter --name "$PARAM_PREFIX/GROQ_API_KEY" \
-                   --with-decryption --query Parameter.Value --output text)
+                   --with-decryption --query Parameter.Value --output text) \
+    || { log "ERROR: cannot read $PARAM_PREFIX/GROQ_API_KEY from Parameter Store"; return 1; }
   GROQ_MODEL=$(aws ssm get-parameter --name "$PARAM_PREFIX/GROQ_MODEL" \
-                   --query Parameter.Value --output text)
+                   --query Parameter.Value --output text) \
+    || { log "ERROR: cannot read $PARAM_PREFIX/GROQ_MODEL from Parameter Store"; return 1; }
+  [[ -n $GROQ_API_KEY && -n $GROQ_MODEL ]] \
+    || { log "ERROR: GROQ_API_KEY or GROQ_MODEL is empty in Parameter Store"; return 1; }
   export GROQ_API_KEY GROQ_MODEL
   log "config loaded from Parameter Store (model: $GROQ_MODEL, key: ****)"
 }
@@ -154,8 +160,8 @@ restore_previous() {
     local last_good
     last_good=$(cat "$STATE/current_image")
     log "ROLLBACK: recreating the last good image $last_good"
-    fetch_config
-    run_container "$last_good"
+    fetch_config || return 1
+    run_container "$last_good" || { log "ROLLBACK FAILED: could not start $last_good"; return 1; }
   else
     log "ROLLBACK: no previous version exists (first deployment)"; return 1
   fi
@@ -181,9 +187,15 @@ deploy() { # $1 = image
   if docker inspect "$NAME" >/dev/null 2>&1; then
     current=$(docker inspect -f '{{.Config.Image}}' "$NAME")
     log "current version: $current"
-    docker update --restart no "$NAME" >/dev/null   # must not come back on its own
-    docker stop -t 20 "$NAME" >/dev/null
-    docker rename "$NAME" "$PREV"
+    # must not come back on its own while the new version is tested
+    if ! { docker update --restart no "$NAME" >/dev/null &&
+           docker stop -t 20 "$NAME" >/dev/null &&
+           docker rename "$NAME" "$PREV"; }; then
+      log "ERROR: could not set the running container aside - keeping it live"
+      docker update --restart always "$NAME" >/dev/null 2>&1 || true
+      docker start "$NAME" >/dev/null 2>&1 || true
+      return 1
+    fi
   fi
 
   # 3. Start the new version.
