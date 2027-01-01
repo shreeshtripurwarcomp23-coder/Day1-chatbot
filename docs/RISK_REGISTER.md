@@ -6,7 +6,7 @@ review date; update it with the latest scan results before the review.
 
 | ID | Finding / risk | Severity | Decision | Reason | Owner | Review date |
 |---|---|---|---|---|---|---|
-| RR-1 | 53 HIGH OS CVEs in the `python:3.12-slim-trixie` base image, all with Debian status *affected* / *fix_deferred* and **no fixed version** (e.g. util-linux CVE-2026-76642/78408/78409/78410, sqlite CVE-2026-119373…154740, glibc CVE-2026-146838, ncurses CVE-2025-69720, systemd CVE-2026-16742, dpkg CVE-2026-91094, perl-base CVE-2026-9538). 0 CRITICAL. | High | Accept (monitor) | No fixed version exists; packages are not reachable from the app's network path; image is rebuilt on every merge and Dependabot proposes new base digests weekly. Blocks automatically once a fix is released (`--ignore-unfixed`). | Shreesh | 2027-02-01 |
+| RR-1 | 54 HIGH OS CVEs in the `python:3.12-slim-trixie` base image, all with Debian status *affected* / *fix_deferred* and **no fixed version** (e.g. util-linux CVE-2026-76642/78408/78409/78410, sqlite CVE-2026-119373…154740, glibc CVE-2026-146838, ncurses CVE-2025-69720, systemd CVE-2026-16742, dpkg CVE-2026-91094, perl-base CVE-2026-9538, libacl1 CVE-2026-54369). 0 CRITICAL. | High | Accept (monitor) | No fixed version exists; packages are not reachable from the app's network path; image is rebuilt on every merge and Dependabot proposes new base digests weekly. Blocks automatically once a fix is released (`--ignore-unfixed`). | Shreesh | 2027-02-01 |
 | RR-2 | The app has no login; anyone who can reach port 8501 can use the Groq quota | High | Mitigate (accepted for now) | Security group allows one /32 only. Before real users: put it behind an ALB with Cognito/SSO or an internal VPN. | Shreesh | 2027-01-31 |
 | RR-3 | Plain HTTP on port 8501 (no TLS) | Medium | Accept (short term) | Traffic only from one trusted IP; no credentials are typed into the app. Fix with ALB + ACM certificate before real users. | Shreesh | 2027-01-31 |
 | RR-4 | `docker inspect` on the server shows the key in the container environment | Medium | Accept | The app (not to be changed) reads the key from an environment variable. Only root on the instance can run `docker inspect`; there is no SSH, Session Manager access is IAM-controlled and logged. | Shreesh | 2027-03-01 |
@@ -21,13 +21,14 @@ review date; update it with the latest scan results before the review.
 
 ## Scanner results at submission
 
-Local run on 2026-12-30 with the same tool versions and rules as CI, image built
-from this repository. Refresh it from the latest `Release` run before submitting
-(Actions → run → `build-scan-push` → "Scan image - full report").
+Image and dependency rows: latest `Release` run 53094869852 (1 January 2027,
+image `685c9e3`, Actions → run → `build-scan-push` → "Scan image - full
+report"). Code, Dockerfile and history rows: the PR checks, green on every
+merged PR (latest: PR #12, the same code).
 
 | Scanner | CRITICAL | HIGH | MEDIUM | LOW | Unknown | Blocking findings |
 |---|---|---|---|---|---|---|
-| Trivy image (OS + Python) | 0 | 53 (0 fixable, RR-1) | 81 | 71 | 33 | **0** |
+| Trivy image (OS + Python) | 0 | 54 (0 fixable, RR-1) | 107 | 71 | 23 | **0** |
 | Trivy dependencies (44 locked packages) | 0 | 0 | 1 (RR-11) | 0 | 0 | **0** |
 | Trivy secret scan (image) | — | — | — | — | — | **0** |
 | bandit | — | 0 | 0 | 0 | — | **0** |
