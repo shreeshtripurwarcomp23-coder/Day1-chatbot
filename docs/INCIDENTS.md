@@ -1,10 +1,10 @@
 # Production incident drills
 
-Run each drill on the live system. Note the clock time at every step, take
-screenshots, and fill in the report under each drill (symptom, detection,
-commands and logs in order, root cause, fix and recovery time, prevention).
-Recovery time = from the moment the fault was introduced to the moment the app
-answered a question again.
+All four drills were run on the live system on 31 December 2026 (times in IST).
+Each drill has the steps to repeat it, then a report: symptom, how it was
+detected, commands and logs in order, root cause, fix and recovery time,
+prevention. Recovery time = from the moment the fault was introduced to the
+moment the app answered a question again.
 
 ---
 
@@ -56,7 +56,7 @@ the fix step) comes back, and the run is red. Finally set the parameter back to
 
 **Report**
 
-| Field | Your notes |
+| Field | What happened |
 |---|---|
 | Symptom | 13:34 IST: the page loads and health says `ok`, but every chat answer is "Sorry, something went wrong" |
 | Detected by | a person asking a question; `docker ps` = healthy and `/_stcore/health` = ok, so only `deploy.sh --check-llm` showed it (`model ... is not available with this key`) |
@@ -98,7 +98,7 @@ commit), `history.log` line `FAILED_ROLLED_BACK`.
 
 **Report**
 
-| Field | Your notes |
+| Field | What happened |
 |---|---|
 | Symptom | none for users: the release run turned red; the site kept answering |
 | Detected by | `deploy.sh` on the server: the new container never became healthy (`File does not exist: ap.py`). All 6 PR checks had passed (PR #10) |
@@ -125,7 +125,7 @@ create a new key → `put-parameter --overwrite` → **Deploy** the *same* commi
 
 **Report**
 
-| Field | Your notes |
+| Field | What happened |
 |---|---|
 | Symptom | none visible: a leak is assumed (18:42 IST); the risk is someone else using the key |
 | Detected by | report of a leak (drill); in real life gitleaks on a PR, GitHub push protection, or Groq usage that is not ours |
@@ -183,7 +183,7 @@ aws cloudwatch describe-alarm-history --alarm-name shopease-instance-status-chec
 
 **Report**
 
-| Field | Your notes |
+| Field | What happened |
 |---|---|
 | Symptom | A: site does not load after `docker stop`; B: site down for 97 s during the reboot |
 | Detected by | browser and an outside health check every 5 s (DOWN 19:24:12, ok 19:25:49 IST). **No CloudWatch alarm fired** — the status checks watch the instance, not the app |
